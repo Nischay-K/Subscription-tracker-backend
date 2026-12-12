@@ -2,7 +2,11 @@ import aj from '../config/arcjet.js';
 import { ARCJET_KEY } from '../config/env.js';
 
 const arcjetMiddleware = async (req , res , next) => {
-    if (!ARCJET_KEY || req.path.startsWith('/api/v1/workflows')) {
+    if (
+        !ARCJET_KEY ||
+        ((req.method === 'GET' || req.method === 'HEAD') && req.path === '/') ||
+        req.path.startsWith('/api/v1/workflows')
+    ) {
         return next();
     }
 
