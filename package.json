@@ -6,8 +6,9 @@
   "scripts": {
     "start": "node app.js",
     "dev": "nodemon app.js",
-    "lint": "eslint app.js config controllers database middlewares models routes utils",
-    "check": "npm run lint"
+    "test": "node --test tests/*.test.js",
+    "lint": "eslint app.js config controllers database middlewares models routes utils tests",
+    "check": "npm run lint && npm test"
   },
   "dependencies": {
     "@arcjet/node": "^1.17.0",

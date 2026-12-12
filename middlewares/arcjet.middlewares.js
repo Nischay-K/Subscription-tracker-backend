@@ -1,10 +1,12 @@
 import aj from '../config/arcjet.js';
 import { ARCJET_KEY } from '../config/env.js';
 
+const publicDocsPaths = new Set(['/', '/api-docs', '/api-docs.json']);
+
 const arcjetMiddleware = async (req , res , next) => {
     if (
         !ARCJET_KEY ||
-        ((req.method === 'GET' || req.method === 'HEAD') && req.path === '/') ||
+        ((req.method === 'GET' || req.method === 'HEAD') && publicDocsPaths.has(req.path)) ||
         req.path.startsWith('/api/v1/workflows')
     ) {
         return next();

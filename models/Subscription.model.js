@@ -1,4 +1,21 @@
+import dayjs from 'dayjs';
 import mongoose from 'mongoose';
+
+const renewalUnit = {
+    daily: 'day',
+    weekly: 'week',
+    monthly: 'month',
+    yearly: 'year',
+};
+
+export const calculateNextRenewalDate = (startDate, frequency) => {
+    const unit = renewalUnit[frequency];
+    if (!startDate || !unit) {
+        return null;
+    }
+
+    return dayjs(startDate).add(1, unit).toDate();
+};
 
 const subscriptionSchema = new mongoose.Schema({
     name: {
@@ -68,16 +85,9 @@ const subscriptionSchema = new mongoose.Schema({
 // Auto-calculates the renewal date if missing!!
 subscriptionSchema.pre('validate', function () {
     if (!this.renewalDate && this.startDate && this.frequency) {
-        const renewalPeriod = {
-            daily: 1,
-            weekly: 7,
-            monthly: 30,
-            yearly: 365,
-        };
-        const days = renewalPeriod[this.frequency];
-        if (days) {
-            this.renewalDate = new Date(this.startDate);
-            this.renewalDate.setDate(this.renewalDate.getDate() + days);
+        const nextRenewalDate = calculateNextRenewalDate(this.startDate, this.frequency);
+        if (nextRenewalDate) {
+            this.renewalDate = nextRenewalDate;
         }
     }
     if (this.renewalDate && this.renewalDate < new Date() && this.status === 'active') {

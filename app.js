@@ -22,6 +22,7 @@ import errorMiddleware from './middlewares/error.middlewares.js';
 import cookieParser from 'cookie-parser';
 import arcjetMiddleware from './middlewares/arcjet.middlewares.js';
 import workflowRouter from './routes/Workflow.routes.js';
+import { buildOpenApiSpec, swaggerUiHtml } from './utils/openapi.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -58,7 +59,17 @@ app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: false, limit: '100kb' }));
 app.use(cookieParser()); //This reads the cookies from incoming requests so your app can store user data 
 app.use(arcjetMiddleware);
-app.use(async (_req, _res, next) => {
+app.get('/api-docs.json', (req, res) => {
+    const serverUrl = `${req.protocol}://${req.get('host')}`;
+    res.status(200).json(buildOpenApiSpec(serverUrl));
+});
+app.get('/api-docs', (_req, res) => {
+    res.status(200).type('html').send(swaggerUiHtml);
+});
+app.get('/', (req, res) => {
+    res.send('Welcome to the Subscription API!!');
+});
+app.use('/api/v1', async (_req, _res, next) => {
     try {
         await connectDatabase();
         return next();
@@ -71,10 +82,6 @@ app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/users', userAuthRouter);
 app.use('/api/v1/subscriptions', subRouter);
 app.use('/api/v1/workflows' , workflowRouter);
-
-app.get('/' , (req , res) => {
-    res.send('Welcome to the Subscription API!!');
-});
 
 app.use((req, res) => {
     res.status(404).json({

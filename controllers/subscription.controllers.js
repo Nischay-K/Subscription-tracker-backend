@@ -1,4 +1,4 @@
-import Subscription from '../models/Subscription.model.js';
+import Subscription, { calculateNextRenewalDate } from '../models/Subscription.model.js';
 import workflowClient  from '../config/upstash.js'
 import { SERVER_URL } from '../config/env.js';
 
@@ -254,6 +254,54 @@ export const cancelSubscription = async (req, res, next) => {
         subscription.status = 'cancelled';
         await subscription.save();
         res.status(200).json({ success: true, data: subscription });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const renewSubscription = async (req, res, next) => {
+    try {
+        const subscription = await Subscription.findOne({
+            _id: req.params.id,
+            user: req.user._id,
+        });
+
+        if (!subscription) {
+            return res.status(404).json({ success: false, error: 'Subscription not found' });
+        }
+
+        if (subscription.status === 'cancelled') {
+            return res.status(409).json({ success: false, error: 'Cannot renew a cancelled subscription' });
+        }
+
+        const now = new Date();
+        if (subscription.renewalDate <= now) {
+            let nextStart = new Date(subscription.renewalDate);
+            let nextRenewal = calculateNextRenewalDate(nextStart, subscription.frequency);
+
+            while (nextRenewal && nextRenewal <= now) {
+                nextStart = nextRenewal;
+                nextRenewal = calculateNextRenewalDate(nextStart, subscription.frequency);
+            }
+
+            subscription.startDate = nextStart;
+            subscription.renewalDate = nextRenewal;
+        } else {
+            subscription.renewalDate = calculateNextRenewalDate(
+                subscription.renewalDate,
+                subscription.frequency,
+            );
+        }
+
+        subscription.status = 'active';
+        await subscription.save();
+
+        const warning = await scheduleReminderWorkflow(subscription, 'renewed');
+        const payload = warning
+            ? { success: true, data: subscription, warning }
+            : { success: true, data: subscription };
+
+        res.status(200).json(payload);
     } catch (error) {
         next(error);
     }

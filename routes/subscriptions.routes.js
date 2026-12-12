@@ -8,6 +8,7 @@ import {
     getSubscriptions,
     getUpcomingRenewals,
     getUserSubscriptions,
+    renewSubscription,
     updateSubscription,
 } from '../controllers/subscription.controllers.js';
 
@@ -23,5 +24,6 @@ subRouter.post('/', createSubscription);
 subRouter.put('/:id', updateSubscription);
 subRouter.delete('/:id', deleteSubscription);
 subRouter.put('/:id/cancel', cancelSubscription);
+subRouter.put('/:id/renew', renewSubscription);
 
 export default subRouter;
