@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="subdub-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e50914" />
+      <stop offset="100%" stop-color="#9b0710" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#subdub-grad)" />
+  <path
+    d="M41.5 22.5c0-3.6-3.7-6-9.3-6-5.2 0-8.9 2.4-8.9 6.2 0 3.7 3.1 5.2 8.9 6.1l2.8.4c3.4.5 4.8 1.5 4.8 3.2 0 2-2.2 3.3-5.8 3.3-3.9 0-6.4-1.4-6.9-4.1h-6c.5 5.8 5.4 9.2 12.8 9.2 7.5 0 12.1-3.4 12.1-8.8 0-4.3-2.9-6.8-9.1-7.7l-2.8-.4c-3.1-.5-4.6-1.2-4.6-2.7 0-1.6 1.7-2.6 4.4-2.6 3.1 0 5.1 1.2 5.4 3.4h6.2z"
+    fill="#ffffff"
+  />
+</svg>

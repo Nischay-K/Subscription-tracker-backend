@@ -66,6 +66,9 @@ export default function App() {
   const [editingSub, setEditingSub] = useState(null);
   const [subForm, setSubForm] = useState(emptySubForm);
   const [showSubModal, setShowSubModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [profileForm, setProfileForm] = useState({ name: '', email: '', password: '' });
+  const [confirmDeleteId, setConfirmDeleteId] = useState('');
 
   const [scrollY, setScrollY] = useState(0);
   const [scrollProgress, setScrollProgress] = useState(0);
@@ -89,6 +92,18 @@ export default function App() {
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+
+  useEffect(() => {
+    if (!showSubModal && !showProfileModal) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setShowSubModal(false);
+        setShowProfileModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showSubModal, showProfileModal]);
 
   useEffect(() => {
     const nodes = document.querySelectorAll('[data-reveal]');
@@ -198,6 +213,64 @@ export default function App() {
     setShowSubModal(true);
   };
 
+  const openProfileModal = () => {
+    setProfileForm({
+      name: user?.name || '',
+      email: user?.email || '',
+      password: '',
+    });
+    setShowProfileModal(true);
+  };
+
+  const handleProfileSubmit = async (e) => {
+    e.preventDefault();
+    if (!user?._id) return;
+    setError('');
+    setNotice('');
+    setBusyId('save-profile');
+    try {
+      const payload = {};
+      if (profileForm.name.trim() && profileForm.name.trim() !== user.name) {
+        payload.name = profileForm.name.trim();
+      }
+      if (profileForm.email.trim() && profileForm.email.trim().toLowerCase() !== user.email) {
+        payload.email = profileForm.email.trim().toLowerCase();
+      }
+      if (profileForm.password) {
+        payload.password = profileForm.password;
+      }
+
+      if (Object.keys(payload).length === 0) {
+        setShowProfileModal(false);
+        return;
+      }
+
+      const res = await apiRequest(`/api/v1/users/${user._id}`, {
+        method: 'PUT',
+        body: payload,
+        token,
+      });
+
+      setShowProfileModal(false);
+      if (payload.password) {
+        // Password change increments tokenVersion on the server, revoking current JWT.
+        setStoredToken('');
+        setToken('');
+        setUser(null);
+        setSubscriptions([]);
+        setUpcoming([]);
+        setNotice('Password updated. Please sign in with your new password.');
+      } else {
+        setUser(res.data);
+        setNotice('Profile updated.');
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId('');
+    }
+  };
+
   const handleSubSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -248,6 +321,7 @@ export default function App() {
     setBusyId(id);
     try {
       const res = await apiRequest(path, { method, token });
+      setConfirmDeleteId('');
       setNotice(res.warning || successMessage);
       await loadDashboard(token);
     } catch (err) {
@@ -272,13 +346,18 @@ export default function App() {
 
   const stats = useMemo(() => {
     const active = subscriptions.filter((s) => s.status === 'active');
+    const currencies = [...new Set(active.map((s) => s.currency))];
     const monthlySpend = active.reduce(
       (sum, sub) => sum + sub.price * (monthlyFactor[sub.frequency] || 1),
       0,
     );
+    const currencyLabel =
+      currencies.length === 1 ? `${currencies[0]} ` : currencies.length > 1 ? '~' : '';
+    const currencyNote = currencies.length > 1 ? 'Mixed currencies' : '';
     return {
       activeCount: active.length,
-      monthlySpend: monthlySpend.toFixed(2),
+      monthlySpend: `${currencyLabel}${monthlySpend.toFixed(2)}`,
+      currencyNote,
       upcomingCount: upcoming.length,
     };
   }, [subscriptions, upcoming]);
@@ -322,6 +401,7 @@ export default function App() {
           </div>
 
           {error && <div className="alert error">{error}</div>}
+          {notice && <div className="alert info">{notice}</div>}
 
           <form onSubmit={handleAuthSubmit} className="stack">
             {authMode === 'signup' && (
@@ -393,6 +473,11 @@ export default function App() {
             <button type="button" className="btn primary" onClick={openCreateModal}>
               + Add Subscription
             </button>
+            {user && (
+              <button type="button" className="btn ghost" onClick={openProfileModal}>
+                Profile
+              </button>
+            )}
             <button
               type="button"
               className="btn ghost"
@@ -443,7 +528,8 @@ export default function App() {
           </article>
           <article className="stat-card glow-hover">
             <span className="muted">Est. Monthly Burn</span>
-            <strong>~{stats.monthlySpend}</strong>
+            <strong>{stats.monthlySpend}</strong>
+            {stats.currencyNote && <span className="muted small">{stats.currencyNote}</span>}
           </article>
           <article className="stat-card glow-hover highlight">
             <span className="muted">Renewing Within 7 Days</span>
@@ -558,7 +644,18 @@ export default function App() {
           {loading ? (
             <p className="empty-state">Loading subscriptions...</p>
           ) : filteredSubs.length === 0 ? (
-            <p className="empty-state">No subscriptions match your filter.</p>
+            <div className="empty-state">
+              <p>
+                {subscriptions.length === 0
+                  ? 'No subscriptions tracked yet.'
+                  : 'No subscriptions match your filter.'}
+              </p>
+              {subscriptions.length === 0 && (
+                <button type="button" className="btn primary" onClick={openCreateModal}>
+                  + Add Your First Subscription
+                </button>
+              )}
+            </div>
           ) : (
             <div className="table-wrap">
               <table>
@@ -632,21 +729,41 @@ export default function App() {
                               Cancel
                             </button>
                           )}
-                          <button
-                            type="button"
-                            className="btn small danger"
-                            disabled={busyId === sub._id}
-                            onClick={() =>
-                              runAction(
-                                sub._id,
-                                `/api/v1/subscriptions/${sub._id}`,
-                                'DELETE',
-                                `${sub.name} deleted.`,
-                              )
-                            }
-                          >
-                            Delete
-                          </button>
+                          {confirmDeleteId === sub._id ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn small danger"
+                                disabled={busyId === sub._id}
+                                onClick={() =>
+                                  runAction(
+                                    sub._id,
+                                    `/api/v1/subscriptions/${sub._id}`,
+                                    'DELETE',
+                                    `${sub.name} deleted.`,
+                                  )
+                                }
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                className="btn small ghost"
+                                onClick={() => setConfirmDeleteId('')}
+                              >
+                                Keep
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn small danger"
+                              disabled={busyId === sub._id}
+                              onClick={() => setConfirmDeleteId(sub._id)}
+                            >
+                              Delete
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -659,8 +776,13 @@ export default function App() {
       </main>
 
       {showSubModal && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true">
-          <div className="modal-card fade-in-up">
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setShowSubModal(false)}
+        >
+          <div className="modal-card fade-in-up" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <h2>{editingSub ? 'Edit Subscription' : 'New Subscription'}</h2>
               <button
@@ -781,6 +903,65 @@ export default function App() {
                   : editingSub
                     ? 'Save Changes'
                     : 'Create Subscription'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+      {showProfileModal && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setShowProfileModal(false)}
+        >
+          <div className="modal-card fade-in-up" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Account Settings</h2>
+              <button
+                type="button"
+                className="btn ghost small"
+                onClick={() => setShowProfileModal(false)}
+              >
+                Close
+              </button>
+            </div>
+            <form onSubmit={handleProfileSubmit} className="stack">
+              <label>
+                Full Name
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={profileForm.name}
+                  onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+                />
+              </label>
+              <label>
+                Email
+                <input
+                  type="email"
+                  required
+                  value={profileForm.email}
+                  onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                />
+              </label>
+              <label>
+                New Password (optional)
+                <input
+                  type="password"
+                  minLength={6}
+                  value={profileForm.password}
+                  onChange={(e) => setProfileForm({ ...profileForm, password: e.target.value })}
+                  placeholder="Leave blank to keep current password"
+                />
+              </label>
+              <button
+                type="submit"
+                className="btn primary shimmer"
+                disabled={busyId === 'save-profile'}
+              >
+                {busyId === 'save-profile' ? 'Saving...' : 'Update Profile'}
               </button>
             </form>
           </div>
