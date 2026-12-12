@@ -49,6 +49,12 @@ test('calculateNextRenewalDate uses calendar-accurate intervals', () => {
     assert.equal(calculateNextRenewalDate(weekStart, 'hourly'), null);
 });
 
+test('Subscription schema defines compound indexes for sorted user queries', () => {
+    const indexes = Subscription.schema.indexes().map(([fields]) => fields);
+    assert(indexes.some((idx) => idx.user === 1 && idx.renewalDate === 1 && idx._id === 1));
+    assert(indexes.some((idx) => idx.user === 1 && idx.status === 1 && idx.renewalDate === 1));
+});
+
 test('Subscription pre-validate calculates renewalDate and expires past-due active subscriptions', async () => {
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const activeSub = new Subscription({

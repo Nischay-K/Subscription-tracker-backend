@@ -17,6 +17,8 @@ export const {
     QSTASH_NEXT_SIGNING_KEY,
     EMAIL_USER,
     EMAIL_PASSWORD,
+    RESEND_API_KEY,
+    EMAIL_FROM,
     CORS_ORIGIN
             } = process.env;
 

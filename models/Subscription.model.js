@@ -82,6 +82,9 @@ const subscriptionSchema = new mongoose.Schema({
     },
 } , {timestamps: true});
 
+subscriptionSchema.index({ user: 1, renewalDate: 1, _id: 1 });
+subscriptionSchema.index({ user: 1, status: 1, renewalDate: 1 });
+
 // Auto-calculates the renewal date if missing!!
 subscriptionSchema.pre('validate', function () {
     if (!this.renewalDate && this.startDate && this.frequency) {

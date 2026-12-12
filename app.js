@@ -12,8 +12,9 @@
 // From here the program starts :)!!
 
 import express from 'express';
+import morgan from 'morgan';
 
-import { CORS_ORIGIN, PORT } from './config/env.js';
+import { CORS_ORIGIN, NODE_ENV, PORT } from './config/env.js';
 import userAuthRouter from './routes/users.routes.js';
 import subRouter from './routes/subscriptions.routes.js';
 import authRouter from './routes/auth.routes.js';
@@ -55,6 +56,9 @@ app.use((req, res, next) => {
 });
 
 // Built-in Middlewares of Express.js
+if (NODE_ENV !== 'test') {
+    app.use(morgan(NODE_ENV === 'production' ? 'combined' : 'dev'));
+}
 app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: false, limit: '100kb' }));
 app.use(cookieParser()); //This reads the cookies from incoming requests so your app can store user data 

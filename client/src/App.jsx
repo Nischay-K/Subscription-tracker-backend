@@ -1,0 +1,632 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { apiRequest, getStoredToken, setStoredToken } from './api.js';
+
+const CURRENCIES = ['USD', 'EUR', 'GBP'];
+const FREQUENCIES = ['daily', 'weekly', 'monthly', 'yearly'];
+const CATEGORIES = [
+  'entertainment',
+  'technology',
+  'lifestyle',
+  'finance',
+  'news',
+  'sports',
+  'politics',
+  'others',
+];
+const PAYMENT_METHODS = ['CreditCard', 'PayPal', 'Stripe', 'Others'];
+
+const todayInputValue = () => new Date().toISOString().slice(0, 10);
+
+const emptySubForm = {
+  name: '',
+  price: '',
+  currency: 'USD',
+  frequency: 'monthly',
+  category: 'entertainment',
+  paymentsMethod: 'CreditCard',
+  startDate: todayInputValue(),
+  renewalDate: '',
+};
+
+const formatDate = (iso) => {
+  if (!iso) return '-';
+  return new Date(iso).toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+};
+
+const monthlyFactor = {
+  daily: 30,
+  weekly: 4.33,
+  monthly: 1,
+  yearly: 1 / 12,
+};
+
+export default function App() {
+  const [token, setToken] = useState(getStoredToken);
+  const [user, setUser] = useState(null);
+  const [authMode, setAuthMode] = useState('signin');
+  const [authForm, setAuthForm] = useState({ name: '', email: '', password: '' });
+  const [subscriptions, setSubscriptions] = useState([]);
+  const [upcoming, setUpcoming] = useState([]);
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [loading, setLoading] = useState(Boolean(getStoredToken()));
+  const [busyId, setBusyId] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [editingSub, setEditingSub] = useState(null);
+  const [subForm, setSubForm] = useState(emptySubForm);
+  const [showSubModal, setShowSubModal] = useState(false);
+
+  const loadDashboard = useCallback(async (activeToken) => {
+    setLoading(true);
+    setError('');
+    try {
+      const [meRes, subsRes, upcomingRes] = await Promise.all([
+        apiRequest('/api/v1/users/me', { token: activeToken }),
+        apiRequest('/api/v1/subscriptions?limit=100', { token: activeToken }),
+        apiRequest('/api/v1/subscriptions/upcoming-renewals?limit=100', { token: activeToken }),
+      ]);
+      setUser(meRes.data);
+      setSubscriptions(subsRes.data || []);
+      setUpcoming(upcomingRes.data || []);
+    } catch (err) {
+      setStoredToken('');
+      setToken('');
+      setUser(null);
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (token) {
+      loadDashboard(token);
+    }
+  }, [token, loadDashboard]);
+
+  const handleAuthSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setBusyId('auth');
+    try {
+      const endpoint = authMode === 'signup' ? '/api/v1/auth/sign-up' : '/api/v1/auth/sign-in';
+      const body =
+        authMode === 'signup'
+          ? authForm
+          : { email: authForm.email, password: authForm.password };
+      const res = await apiRequest(endpoint, { method: 'POST', body, token: '' });
+      setStoredToken(res.data.token);
+      setToken(res.data.token);
+      setUser(res.data.user);
+      setAuthForm({ name: '', email: '', password: '' });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleSignOut = async () => {
+    setBusyId('signout');
+    try {
+      await apiRequest('/api/v1/auth/sign-out', { method: 'POST', token });
+    } catch {
+      // Clear local session even if token already expired.
+    } finally {
+      setStoredToken('');
+      setToken('');
+      setUser(null);
+      setSubscriptions([]);
+      setUpcoming([]);
+      setBusyId('');
+    }
+  };
+
+  const openCreateModal = () => {
+    setEditingSub(null);
+    setSubForm(emptySubForm);
+    setShowSubModal(true);
+  };
+
+  const openEditModal = (sub) => {
+    setEditingSub(sub);
+    setSubForm({
+      name: sub.name,
+      price: String(sub.price),
+      currency: sub.currency,
+      frequency: sub.frequency,
+      category: sub.category,
+      paymentsMethod: sub.paymentsMethod,
+      startDate: sub.startDate ? sub.startDate.slice(0, 10) : todayInputValue(),
+      renewalDate: sub.renewalDate ? sub.renewalDate.slice(0, 10) : '',
+    });
+    setShowSubModal(true);
+  };
+
+  const handleSubSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setBusyId('save-sub');
+    try {
+      const payload = {
+        name: subForm.name.trim(),
+        price: Number(subForm.price),
+        currency: subForm.currency,
+        frequency: subForm.frequency,
+        category: subForm.category,
+        paymentsMethod: subForm.paymentsMethod,
+        startDate: new Date(subForm.startDate).toISOString(),
+      };
+      if (subForm.renewalDate) {
+        payload.renewalDate = new Date(subForm.renewalDate).toISOString();
+      }
+
+      const res = editingSub
+        ? await apiRequest(`/api/v1/subscriptions/${editingSub._id}`, {
+            method: 'PUT',
+            body: payload,
+            token,
+          })
+        : await apiRequest('/api/v1/subscriptions', {
+            method: 'POST',
+            body: payload,
+            token,
+          });
+
+      setShowSubModal(false);
+      if (res.warning) {
+        setNotice(res.warning);
+      } else {
+        setNotice(editingSub ? 'Subscription updated.' : 'Subscription created and reminders scheduled.');
+      }
+      await loadDashboard(token);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const runAction = async (id, path, method, successMessage) => {
+    setError('');
+    setNotice('');
+    setBusyId(id);
+    try {
+      const res = await apiRequest(path, { method, token });
+      setNotice(res.warning || successMessage);
+      await loadDashboard(token);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const filteredSubs = useMemo(() => {
+    return subscriptions.filter((sub) => {
+      const matchesStatus = statusFilter === 'all' || sub.status === statusFilter;
+      const matchesSearch = sub.name.toLowerCase().includes(searchQuery.trim().toLowerCase());
+      return matchesStatus && matchesSearch;
+    });
+  }, [subscriptions, statusFilter, searchQuery]);
+
+  const stats = useMemo(() => {
+    const active = subscriptions.filter((s) => s.status === 'active');
+    const monthlySpend = active.reduce(
+      (sum, sub) => sum + sub.price * (monthlyFactor[sub.frequency] || 1),
+      0,
+    );
+    return {
+      activeCount: active.length,
+      monthlySpend: monthlySpend.toFixed(2),
+      upcomingCount: upcoming.length,
+    };
+  }, [subscriptions, upcoming]);
+
+  if (!token) {
+    return (
+      <main className="auth-shell">
+        <section className="auth-card">
+          <div className="brand-row">
+            <span className="brand-mark">S</span>
+            <div>
+              <h1>SubDub</h1>
+              <p className="muted">Track subscriptions and renewal reminders</p>
+            </div>
+          </div>
+
+          <div className="tab-row">
+            <button
+              type="button"
+              className={authMode === 'signin' ? 'tab active' : 'tab'}
+              onClick={() => {
+                setAuthMode('signin');
+                setError('');
+              }}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              className={authMode === 'signup' ? 'tab active' : 'tab'}
+              onClick={() => {
+                setAuthMode('signup');
+                setError('');
+              }}
+            >
+              Create Account
+            </button>
+          </div>
+
+          {error && <div className="alert error">{error}</div>}
+
+          <form onSubmit={handleAuthSubmit} className="stack">
+            {authMode === 'signup' && (
+              <label>
+                Full name
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={authForm.name}
+                  onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })}
+                  placeholder="Alex Rivera"
+                />
+              </label>
+            )}
+            <label>
+              Email
+              <input
+                type="email"
+                required
+                value={authForm.email}
+                onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
+                placeholder="alex@example.com"
+              />
+            </label>
+            <label>
+              Password
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={authForm.password}
+                onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                placeholder="At least 6 characters"
+              />
+            </label>
+            <button type="submit" className="btn primary" disabled={busyId === 'auth'}>
+              {busyId === 'auth'
+                ? 'Please wait...'
+                : authMode === 'signup'
+                  ? 'Create Account'
+                  : 'Sign In'}
+            </button>
+          </form>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand-row">
+          <span className="brand-mark">S</span>
+          <div>
+            <h1>SubDub</h1>
+            <p className="muted">{user ? `Signed in as ${user.name} (${user.email})` : 'Loading profile...'}</p>
+          </div>
+        </div>
+        <div className="topbar-actions">
+          <button type="button" className="btn primary" onClick={openCreateModal}>
+            + Add Subscription
+          </button>
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={handleSignOut}
+            disabled={busyId === 'signout'}
+          >
+            Sign Out
+          </button>
+        </div>
+      </header>
+
+      {error && <div className="alert error">{error}</div>}
+      {notice && <div className="alert info">{notice}</div>}
+
+      <section className="stats-grid">
+        <article className="stat-card">
+          <span className="muted">Active Subscriptions</span>
+          <strong>{stats.activeCount}</strong>
+        </article>
+        <article className="stat-card">
+          <span className="muted">Est. Monthly Spend</span>
+          <strong>~{stats.monthlySpend}</strong>
+        </article>
+        <article className="stat-card">
+          <span className="muted">Renewing Within 7 Days</span>
+          <strong>{stats.upcomingCount}</strong>
+        </article>
+      </section>
+
+      {upcoming.length > 0 && (
+        <section className="panel upcoming-panel">
+          <h2>Upcoming Renewals (Next 7 Days)</h2>
+          <div className="upcoming-list">
+            {upcoming.map((item) => (
+              <div key={item._id} className="upcoming-chip">
+                <strong>{item.name}</strong>
+                <span>
+                  {item.currency} {item.price} • {formatDate(item.renewalDate)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="panel">
+        <div className="toolbar">
+          <div className="filter-pills">
+            {['all', 'active', 'expired', 'cancelled'].map((status) => (
+              <button
+                key={status}
+                type="button"
+                className={statusFilter === status ? 'pill active' : 'pill'}
+                onClick={() => setStatusFilter(status)}
+              >
+                {status[0].toUpperCase() + status.slice(1)}
+              </button>
+            ))}
+          </div>
+          <input
+            type="search"
+            className="search-input"
+            placeholder="Filter by name..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
+
+        {loading ? (
+          <p className="empty-state">Loading subscriptions...</p>
+        ) : filteredSubs.length === 0 ? (
+          <p className="empty-state">No subscriptions match your filter.</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Cost</th>
+                  <th>Category</th>
+                  <th>Method</th>
+                  <th>Next Renewal</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredSubs.map((sub) => (
+                  <tr key={sub._id}>
+                    <td>
+                      <strong>{sub.name}</strong>
+                      <div className="muted small">Started {formatDate(sub.startDate)}</div>
+                    </td>
+                    <td>
+                      {sub.currency} {sub.price} <span className="muted">/ {sub.frequency}</span>
+                    </td>
+                    <td className="capitalize">{sub.category}</td>
+                    <td>{sub.paymentsMethod}</td>
+                    <td>{formatDate(sub.renewalDate)}</td>
+                    <td>
+                      <span className={`badge ${sub.status}`}>{sub.status}</span>
+                    </td>
+                    <td>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="btn small ghost"
+                          onClick={() => openEditModal(sub)}
+                        >
+                          Edit
+                        </button>
+                        {sub.status !== 'cancelled' && (
+                          <button
+                            type="button"
+                            className="btn small ghost"
+                            disabled={busyId === sub._id}
+                            onClick={() =>
+                              runAction(
+                                sub._id,
+                                `/api/v1/subscriptions/${sub._id}/renew`,
+                                'PUT',
+                                `${sub.name} rolled over to next billing cycle.`,
+                              )
+                            }
+                          >
+                            Renew
+                          </button>
+                        )}
+                        {sub.status !== 'cancelled' && (
+                          <button
+                            type="button"
+                            className="btn small warn"
+                            disabled={busyId === sub._id}
+                            onClick={() =>
+                              runAction(
+                                sub._id,
+                                `/api/v1/subscriptions/${sub._id}/cancel`,
+                                'PUT',
+                                `${sub.name} cancelled.`,
+                              )
+                            }
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn small danger"
+                          disabled={busyId === sub._id}
+                          onClick={() =>
+                            runAction(
+                              sub._id,
+                              `/api/v1/subscriptions/${sub._id}`,
+                              'DELETE',
+                              `${sub.name} deleted.`,
+                            )
+                          }
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {showSubModal && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card">
+            <div className="modal-head">
+              <h2>{editingSub ? 'Edit Subscription' : 'New Subscription'}</h2>
+              <button
+                type="button"
+                className="btn ghost small"
+                onClick={() => setShowSubModal(false)}
+              >
+                Close
+              </button>
+            </div>
+            <form onSubmit={handleSubSubmit} className="stack">
+              <label>
+                Service Name
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={subForm.name}
+                  onChange={(e) => setSubForm({ ...subForm, name: e.target.value })}
+                  placeholder="Netflix"
+                />
+              </label>
+
+              <div className="two-col">
+                <label>
+                  Price
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={subForm.price}
+                    onChange={(e) => setSubForm({ ...subForm, price: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Currency
+                  <select
+                    value={subForm.currency}
+                    onChange={(e) => setSubForm({ ...subForm, currency: e.target.value })}
+                  >
+                    {CURRENCIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="two-col">
+                <label>
+                  Frequency
+                  <select
+                    value={subForm.frequency}
+                    onChange={(e) => setSubForm({ ...subForm, frequency: e.target.value })}
+                  >
+                    {FREQUENCIES.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Category
+                  <select
+                    value={subForm.category}
+                    onChange={(e) => setSubForm({ ...subForm, category: e.target.value })}
+                  >
+                    {CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <label>
+                Payment Method
+                <select
+                  value={subForm.paymentsMethod}
+                  onChange={(e) => setSubForm({ ...subForm, paymentsMethod: e.target.value })}
+                >
+                  {PAYMENT_METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="two-col">
+                <label>
+                  Start Date
+                  <input
+                    type="date"
+                    required
+                    max={todayInputValue()}
+                    value={subForm.startDate}
+                    onChange={(e) => setSubForm({ ...subForm, startDate: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Renewal Date (optional)
+                  <input
+                    type="date"
+                    value={subForm.renewalDate}
+                    onChange={(e) => setSubForm({ ...subForm, renewalDate: e.target.value })}
+                  />
+                </label>
+              </div>
+
+              <button type="submit" className="btn primary" disabled={busyId === 'save-sub'}>
+                {busyId === 'save-sub'
+                  ? 'Saving...'
+                  : editingSub
+                    ? 'Save Changes'
+                    : 'Create Subscription'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

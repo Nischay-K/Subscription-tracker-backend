@@ -1,9 +1,9 @@
 import nodemailer from "nodemailer";
-import { EMAIL_PASSWORD, EMAIL_USER } from "./env.js";
+import { EMAIL_PASSWORD, EMAIL_USER, RESEND_API_KEY } from "./env.js";
 
 export const accountEmail = EMAIL_USER;
 
-if (!EMAIL_USER || !EMAIL_PASSWORD) {
+if (!RESEND_API_KEY && (!EMAIL_USER || !EMAIL_PASSWORD)) {
     console.error('EMAIL_USER and EMAIL_PASSWORD must be configured to send reminder emails');
 }
 
