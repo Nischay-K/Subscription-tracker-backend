@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest, getStoredToken, setStoredToken } from './api.js';
 
 const CURRENCIES = ['USD', 'EUR', 'GBP'];
@@ -37,6 +37,12 @@ const formatDate = (iso) => {
   });
 };
 
+const daysUntil = (iso) => {
+  if (!iso) return null;
+  const diff = new Date(iso).getTime() - Date.now();
+  return Math.ceil(diff / (1000 * 60 * 60 * 24));
+};
+
 const monthlyFactor = {
   daily: 30,
   weekly: 4.33,
@@ -60,6 +66,49 @@ export default function App() {
   const [editingSub, setEditingSub] = useState(null);
   const [subForm, setSubForm] = useState(emptySubForm);
   const [showSubModal, setShowSubModal] = useState(false);
+
+  const [scrollY, setScrollY] = useState(0);
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const railRef = useRef(null);
+
+  useEffect(() => {
+    let ticking = false;
+    const onScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(() => {
+        const y = window.scrollY || 0;
+        const max = document.documentElement.scrollHeight - window.innerHeight;
+        setScrollY(y);
+        setScrollProgress(max > 0 ? Math.min(100, (y / max) * 100) : 0);
+        ticking = false;
+      });
+    };
+
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    const nodes = document.querySelectorAll('[data-reveal]');
+    if (!nodes.length) return undefined;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.12 },
+    );
+
+    nodes.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [token, subscriptions.length, upcoming.length]);
 
   const loadDashboard = useCallback(async (activeToken) => {
     setLoading(true);
@@ -181,11 +230,10 @@ export default function App() {
           });
 
       setShowSubModal(false);
-      if (res.warning) {
-        setNotice(res.warning);
-      } else {
-        setNotice(editingSub ? 'Subscription updated.' : 'Subscription created and reminders scheduled.');
-      }
+      setNotice(
+        res.warning ||
+          (editingSub ? 'Subscription updated.' : 'Subscription created and reminders scheduled.'),
+      );
       await loadDashboard(token);
     } catch (err) {
       setError(err.message);
@@ -207,6 +255,11 @@ export default function App() {
     } finally {
       setBusyId('');
     }
+  };
+
+  const scrollRail = (direction) => {
+    if (!railRef.current) return;
+    railRef.current.scrollBy({ left: direction * 300, behavior: 'smooth' });
   };
 
   const filteredSubs = useMemo(() => {
@@ -233,12 +286,15 @@ export default function App() {
   if (!token) {
     return (
       <main className="auth-shell">
-        <section className="auth-card">
+        <div className="auth-backdrop" aria-hidden="true" />
+        <div className="auth-vignette" aria-hidden="true" />
+
+        <section className="auth-card fade-in-up">
           <div className="brand-row">
             <span className="brand-mark">S</span>
             <div>
-              <h1>SubDub</h1>
-              <p className="muted">Track subscriptions and renewal reminders</p>
+              <h1 className="brand-title">SUBDUB</h1>
+              <p className="muted">Every streaming &amp; SaaS renewal in one place</p>
             </div>
           </div>
 
@@ -302,11 +358,11 @@ export default function App() {
                 placeholder="At least 6 characters"
               />
             </label>
-            <button type="submit" className="btn primary" disabled={busyId === 'auth'}>
+            <button type="submit" className="btn primary shimmer" disabled={busyId === 'auth'}>
               {busyId === 'auth'
-                ? 'Please wait...'
+                ? 'Connecting...'
                 : authMode === 'signup'
-                  ? 'Create Account'
+                  ? 'Get Started'
                   : 'Sign In'}
             </button>
           </form>
@@ -315,193 +371,296 @@ export default function App() {
     );
   }
 
+  const parallaxOffset = Math.min(scrollY * 0.28, 120);
+  const parallaxScale = 1.04 + Math.min(scrollY * 0.00025, 0.08);
+
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand-row">
-          <span className="brand-mark">S</span>
-          <div>
-            <h1>SubDub</h1>
-            <p className="muted">{user ? `Signed in as ${user.name} (${user.email})` : 'Loading profile...'}</p>
+    <div className="page-root">
+      <div className="scroll-progress" style={{ width: `${scrollProgress}%` }} />
+
+      <header className={scrollY > 24 ? 'topbar scrolled' : 'topbar'}>
+        <div className="topbar-inner">
+          <div className="brand-row">
+            <span className="brand-mark">S</span>
+            <div>
+              <span className="brand-title">SUBDUB</span>
+              <p className="muted small">
+                {user ? `${user.name} · ${user.email}` : 'Loading profile...'}
+              </p>
+            </div>
           </div>
-        </div>
-        <div className="topbar-actions">
-          <button type="button" className="btn primary" onClick={openCreateModal}>
-            + Add Subscription
-          </button>
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={handleSignOut}
-            disabled={busyId === 'signout'}
-          >
-            Sign Out
-          </button>
+          <div className="topbar-actions">
+            <button type="button" className="btn primary" onClick={openCreateModal}>
+              + Add Subscription
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={handleSignOut}
+              disabled={busyId === 'signout'}
+            >
+              Sign Out
+            </button>
+          </div>
         </div>
       </header>
 
-      {error && <div className="alert error">{error}</div>}
-      {notice && <div className="alert info">{notice}</div>}
-
-      <section className="stats-grid">
-        <article className="stat-card">
-          <span className="muted">Active Subscriptions</span>
-          <strong>{stats.activeCount}</strong>
-        </article>
-        <article className="stat-card">
-          <span className="muted">Est. Monthly Spend</span>
-          <strong>~{stats.monthlySpend}</strong>
-        </article>
-        <article className="stat-card">
-          <span className="muted">Renewing Within 7 Days</span>
-          <strong>{stats.upcomingCount}</strong>
-        </article>
+      <section className="hero-banner">
+        <div
+          className="hero-backdrop"
+          aria-hidden="true"
+          style={{
+            transform: `translate3d(0, ${parallaxOffset}px, 0) scale(${parallaxScale})`,
+          }}
+        />
+        <div className="hero-scrim" aria-hidden="true" />
+        <div className="hero-content">
+          <span className="hero-eyebrow">LIVE RENEWAL RADAR</span>
+          <h1>Control every recurring charge before it hits.</h1>
+          <p className="hero-subtitle">
+            Automated QStash reminders fire 7, 5, 2, and 1 days ahead of renewal—so nothing slips
+            past quietly.
+          </p>
+          <div className="hero-actions">
+            <button type="button" className="btn primary shimmer" onClick={openCreateModal}>
+              + Track New Subscription
+            </button>
+            <a href="#subscriptions-table" className="btn ghost">
+              Browse All Plans
+            </a>
+          </div>
+        </div>
       </section>
 
-      {upcoming.length > 0 && (
-        <section className="panel upcoming-panel">
-          <h2>Upcoming Renewals (Next 7 Days)</h2>
-          <div className="upcoming-list">
-            {upcoming.map((item) => (
-              <div key={item._id} className="upcoming-chip">
-                <strong>{item.name}</strong>
-                <span>
-                  {item.currency} {item.price} • {formatDate(item.renewalDate)}
-                </span>
-              </div>
-            ))}
-          </div>
+      <main className="app-shell">
+        {error && <div className="alert error">{error}</div>}
+        {notice && <div className="alert info">{notice}</div>}
+
+        <section className="stats-grid reveal-block" data-reveal>
+          <article className="stat-card glow-hover">
+            <span className="muted">Active Subscriptions</span>
+            <strong>{stats.activeCount}</strong>
+          </article>
+          <article className="stat-card glow-hover">
+            <span className="muted">Est. Monthly Burn</span>
+            <strong>~{stats.monthlySpend}</strong>
+          </article>
+          <article className="stat-card glow-hover highlight">
+            <span className="muted">Renewing Within 7 Days</span>
+            <strong>{stats.upcomingCount}</strong>
+          </article>
         </section>
-      )}
 
-      <section className="panel">
-        <div className="toolbar">
-          <div className="filter-pills">
-            {['all', 'active', 'expired', 'cancelled'].map((status) => (
-              <button
-                key={status}
-                type="button"
-                className={statusFilter === status ? 'pill active' : 'pill'}
-                onClick={() => setStatusFilter(status)}
-              >
-                {status[0].toUpperCase() + status.slice(1)}
-              </button>
-            ))}
-          </div>
-          <input
-            type="search"
-            className="search-input"
-            placeholder="Filter by name..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-        </div>
+        {subscriptions.length > 0 && (
+          <section className="panel reveal-block" data-reveal>
+            <div className="rail-header">
+              <div>
+                <h2>
+                  {upcoming.length > 0 ? 'Up Next · Renewing Within 7 Days' : 'Your Active Lineup'}
+                </h2>
+                <p className="muted small">Hover cards to inspect · scroll horizontally</p>
+              </div>
+              <div className="rail-controls">
+                <button
+                  type="button"
+                  className="btn ghost small"
+                  onClick={() => scrollRail(-1)}
+                  aria-label="Scroll left"
+                >
+                  ←
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost small"
+                  onClick={() => scrollRail(1)}
+                  aria-label="Scroll right"
+                >
+                  →
+                </button>
+              </div>
+            </div>
 
-        {loading ? (
-          <p className="empty-state">Loading subscriptions...</p>
-        ) : filteredSubs.length === 0 ? (
-          <p className="empty-state">No subscriptions match your filter.</p>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Cost</th>
-                  <th>Category</th>
-                  <th>Method</th>
-                  <th>Next Renewal</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredSubs.map((sub) => (
-                  <tr key={sub._id}>
-                    <td>
-                      <strong>{sub.name}</strong>
-                      <div className="muted small">Started {formatDate(sub.startDate)}</div>
-                    </td>
-                    <td>
-                      {sub.currency} {sub.price} <span className="muted">/ {sub.frequency}</span>
-                    </td>
-                    <td className="capitalize">{sub.category}</td>
-                    <td>{sub.paymentsMethod}</td>
-                    <td>{formatDate(sub.renewalDate)}</td>
-                    <td>
-                      <span className={`badge ${sub.status}`}>{sub.status}</span>
-                    </td>
-                    <td>
-                      <div className="row-actions">
+            <div className="poster-rail" ref={railRef}>
+              {(upcoming.length > 0 ? upcoming : subscriptions).map((item) => {
+                const days = daysUntil(item.renewalDate);
+                return (
+                  <article key={item._id} className="poster-card">
+                    <div className="poster-top">
+                      <span className="category-tag">{item.category}</span>
+                      <span className={`badge ${item.status}`}>{item.status}</span>
+                    </div>
+                    <h3>{item.name}</h3>
+                    <div className="poster-price">
+                      {item.currency} {item.price}
+                      <span> / {item.frequency}</span>
+                    </div>
+                    <p className="muted small">
+                      {days !== null && days >= 0
+                        ? `Renews in ${days} day${days === 1 ? '' : 's'} (${formatDate(item.renewalDate)})`
+                        : `Renewal ${formatDate(item.renewalDate)}`}
+                    </p>
+                    <div className="poster-actions">
+                      <button
+                        type="button"
+                        className="btn small ghost"
+                        onClick={() => openEditModal(item)}
+                      >
+                        Edit
+                      </button>
+                      {item.status !== 'cancelled' && (
                         <button
                           type="button"
-                          className="btn small ghost"
-                          onClick={() => openEditModal(sub)}
-                        >
-                          Edit
-                        </button>
-                        {sub.status !== 'cancelled' && (
-                          <button
-                            type="button"
-                            className="btn small ghost"
-                            disabled={busyId === sub._id}
-                            onClick={() =>
-                              runAction(
-                                sub._id,
-                                `/api/v1/subscriptions/${sub._id}/renew`,
-                                'PUT',
-                                `${sub.name} rolled over to next billing cycle.`,
-                              )
-                            }
-                          >
-                            Renew
-                          </button>
-                        )}
-                        {sub.status !== 'cancelled' && (
-                          <button
-                            type="button"
-                            className="btn small warn"
-                            disabled={busyId === sub._id}
-                            onClick={() =>
-                              runAction(
-                                sub._id,
-                                `/api/v1/subscriptions/${sub._id}/cancel`,
-                                'PUT',
-                                `${sub.name} cancelled.`,
-                              )
-                            }
-                          >
-                            Cancel
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn small danger"
-                          disabled={busyId === sub._id}
+                          className="btn small primary"
+                          disabled={busyId === item._id}
                           onClick={() =>
                             runAction(
-                              sub._id,
-                              `/api/v1/subscriptions/${sub._id}`,
-                              'DELETE',
-                              `${sub.name} deleted.`,
+                              item._id,
+                              `/api/v1/subscriptions/${item._id}/renew`,
+                              'PUT',
+                              `${item.name} rolled over to next billing cycle.`,
                             )
                           }
                         >
-                          Delete
+                          Renew
                         </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
         )}
-      </section>
+
+        <section id="subscriptions-table" className="panel reveal-block" data-reveal>
+          <div className="toolbar">
+            <div className="filter-pills">
+              {['all', 'active', 'expired', 'cancelled'].map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  className={statusFilter === status ? 'pill active' : 'pill'}
+                  onClick={() => setStatusFilter(status)}
+                >
+                  {status[0].toUpperCase() + status.slice(1)}
+                </button>
+              ))}
+            </div>
+            <input
+              type="search"
+              className="search-input"
+              placeholder="Filter by name..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+
+          {loading ? (
+            <p className="empty-state">Loading subscriptions...</p>
+          ) : filteredSubs.length === 0 ? (
+            <p className="empty-state">No subscriptions match your filter.</p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Cost</th>
+                    <th>Category</th>
+                    <th>Method</th>
+                    <th>Next Renewal</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredSubs.map((sub) => (
+                    <tr key={sub._id}>
+                      <td>
+                        <strong>{sub.name}</strong>
+                        <div className="muted small">Started {formatDate(sub.startDate)}</div>
+                      </td>
+                      <td>
+                        {sub.currency} {sub.price} <span className="muted">/ {sub.frequency}</span>
+                      </td>
+                      <td className="capitalize">{sub.category}</td>
+                      <td>{sub.paymentsMethod}</td>
+                      <td>{formatDate(sub.renewalDate)}</td>
+                      <td>
+                        <span className={`badge ${sub.status}`}>{sub.status}</span>
+                      </td>
+                      <td>
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="btn small ghost"
+                            onClick={() => openEditModal(sub)}
+                          >
+                            Edit
+                          </button>
+                          {sub.status !== 'cancelled' && (
+                            <button
+                              type="button"
+                              className="btn small ghost"
+                              disabled={busyId === sub._id}
+                              onClick={() =>
+                                runAction(
+                                  sub._id,
+                                  `/api/v1/subscriptions/${sub._id}/renew`,
+                                  'PUT',
+                                  `${sub.name} rolled over to next billing cycle.`,
+                                )
+                              }
+                            >
+                              Renew
+                            </button>
+                          )}
+                          {sub.status !== 'cancelled' && (
+                            <button
+                              type="button"
+                              className="btn small warn"
+                              disabled={busyId === sub._id}
+                              onClick={() =>
+                                runAction(
+                                  sub._id,
+                                  `/api/v1/subscriptions/${sub._id}/cancel`,
+                                  'PUT',
+                                  `${sub.name} cancelled.`,
+                                )
+                              }
+                            >
+                              Cancel
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn small danger"
+                            disabled={busyId === sub._id}
+                            onClick={() =>
+                              runAction(
+                                sub._id,
+                                `/api/v1/subscriptions/${sub._id}`,
+                                'DELETE',
+                                `${sub.name} deleted.`,
+                              )
+                            }
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </main>
 
       {showSubModal && (
         <div className="modal-backdrop" role="dialog" aria-modal="true">
-          <div className="modal-card">
+          <div className="modal-card fade-in-up">
             <div className="modal-head">
               <h2>{editingSub ? 'Edit Subscription' : 'New Subscription'}</h2>
               <button
@@ -616,7 +775,7 @@ export default function App() {
                 </label>
               </div>
 
-              <button type="submit" className="btn primary" disabled={busyId === 'save-sub'}>
+              <button type="submit" className="btn primary shimmer" disabled={busyId === 'save-sub'}>
                 {busyId === 'save-sub'
                   ? 'Saving...'
                   : editingSub
